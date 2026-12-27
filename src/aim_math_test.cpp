@@ -27,6 +27,16 @@ int main(){
     auto neutral=composeEye(body,identity,{},identity,{},48);
     auto rightLook=composeEye(body,headOrientation(30,0,0),{},identity,{},48);
     auto leftLook=composeEye(body,headOrientation(-30,0,0),{},identity,{},48);
+    {
+        // 960 pixels showing 640 units: arms at the widest spread, a zoom border, and a far tick.
+        require(accuracyBracket(478.5f,346.5f,1.5f,13.5f,479.25f,479.25f,1.5f,9.f),"Accuracy arm must be recognised");
+        require(accuracyBracket(586.5f,472.5f,1.5f,13.5f,479.25f,479.25f,1.5f,9.f),"Accuracy tick must be recognised");
+        require(!accuracyBracket(400.f,479.f,160.f,1.5f,479.25f,479.25f,1.5f,9.f),"Long borders must stay on the HUD");
+        require(!accuracyBracket(120.f,479.f,1.5f,13.5f,479.25f,479.25f,1.5f,9.f),"Distant ticks must stay on the HUD");
+        const float uneven[]={-1.5f,.5f,-1.f,1.f};
+        const auto moved=besideTarget({true,.2f,.1f,5.f},.1f,.1f,uneven);
+        require(std::abs(moved.x-.3f)<.0001f&&std::abs(moved.y)<.0001f,"Brackets must keep their angular offset from the target");
+    }
     auto centre=projectTarget(neutral,aim,symmetric);
     auto leftReticle=projectTarget(rightLook,aim,symmetric);
     auto rightReticle=projectTarget(leftLook,aim,symmetric);

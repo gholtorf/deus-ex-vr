@@ -97,4 +97,17 @@ inline ReticleProjection projectTarget(const Camera& eye,Vec3 target,const float
     if(!std::isfinite(x)||!std::isfinite(y))return {};
     return {std::abs(x)<=1.f&&std::abs(y)<=1.f,x,y,p.z};
 }
+// The game's accuracy brackets are short, thin boxes at most 80 HUD units from
+// the middle. Zoom-window borders in the same drawing are longer or further out.
+inline bool accuracyBracket(float x,float y,float w,float h,float centreX,float centreY,float unit,float corner){
+    const float reach=(82.f+corner)*unit,longest=(corner+.5f)*unit;
+    return unit>0&&w<=longest&&h<=longest&&std::min(w,h)<=1.5f*unit&&
+        x>=centreX-reach&&x+w<=centreX+reach&&y>=centreY-reach&&y+h<=centreY+reach;
+}
+// Offsets are tangents of the visual angle: right and down from the target.
+inline ReticleProjection besideTarget(ReticleProjection target,float right,float down,const float tangents[4]){
+    target.x+=right*2.f/std::abs(tangents[1]-tangents[0]);
+    target.y-=down*2.f/std::abs(tangents[3]-tangents[2]);
+    return target;
+}
 }

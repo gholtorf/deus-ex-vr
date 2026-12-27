@@ -148,6 +148,11 @@ struct GameState {
     void** targetOriginalTable=nullptr;
     void* targetTable[256]{};
     ProcessEventFn targetProcess=nullptr;
+    UObject* augWindow=nullptr;
+    void** augOriginalTable=nullptr;
+    void* augTable[256]{};
+    ProcessEventFn augProcess=nullptr;
+    bool augDrawPass=false;
     bool frobDrawPass=false,labelAnchorReady=false;
     int frobSolidTiles=0;
     float labelAnchorX=0,labelAnchorY=0,targetTextScale=1.35f;
@@ -559,7 +564,32 @@ static void __fastcall targetEventHook(UObject* object,void*,UFunction* function
     if(drawing){s->frobDrawPass=true;s->frobSolidTiles=0;s->labelAnchorReady=false;++s->targetDrawEvents;}
     s->targetProcess(object,function,parms,result);s->frobDrawPass=previous;
 }
+static void __fastcall augEventHook(UObject* object,void*,UFunction* function,void* parms,void* result){
+    auto s=active;if(!s||!s->augProcess)return;
+    const bool previous=s->augDrawPass;
+    if(_wcsicmp(function->GetName(),TEXT("PostDrawWindow"))==0)s->augDrawPass=true;
+    s->augProcess(object,function,parms,result);s->augDrawPass=previous;
+}
+// The accuracy brackets are drawn by the augmentation display, with or without augmentations.
+static void installFrameAugHook(GameState* s){
+    auto root=propertyObject(s->viewport->Actor,TEXT("rootWindow"));
+    auto hud=root?propertyObject(root,TEXT("hud")):nullptr;
+    auto window=hud?propertyObject(hud,TEXT("augDisplay")):nullptr;
+    if(!window||(window->GetFlags()&RF_Destroyed))return;
+    auto address=renderExport(GetModuleHandleW(L"Core.dll"),"?ProcessEvent@UObject@@");if(!address)return;
+    auto table=*(void***)window;MEMORY_BASIC_INFORMATION memory{};
+    if(!VirtualQuery(table,&memory,sizeof(memory))||(BYTE*)table+sizeof(s->augTable)>(BYTE*)memory.BaseAddress+memory.RegionSize)return;
+    int slot=-1;for(int i=0;i<256;++i)if(canonicalAddress(table[i])==canonicalAddress(address)){slot=i;break;}
+    if(slot<0)return;
+    memcpy(s->augTable,table,sizeof(s->augTable));s->augWindow=window;s->augOriginalTable=table;s->augProcess=(ProcessEventFn)table[slot];
+    s->augTable[slot]=(void*)&augEventHook;*(void***)window=s->augTable;
+}
+static void restoreFrameAugHook(GameState* s){
+    if(s->augWindow&&*(void***)s->augWindow==s->augTable)*(void***)s->augWindow=s->augOriginalTable;
+    s->augWindow=nullptr;s->augDrawPass=false;
+}
 static void installFrameTargetHook(GameState* s){
+    installFrameAugHook(s);
     auto root=propertyObject(s->viewport->Actor,TEXT("rootWindow"));
     auto hud=root?propertyObject(root,TEXT("hud")):nullptr;
     auto window=hud?propertyObject(hud,TEXT("frobDisplay")):nullptr;
@@ -573,6 +603,7 @@ static void installFrameTargetHook(GameState* s){
     s->targetTable[slot]=(void*)&targetEventHook;*(void***)window=s->targetTable;++s->targetHudHookFrames;
 }
 static void restoreFrameTargetHook(GameState* s){
+    restoreFrameAugHook(s);
     if(s->targetWindow&&*(void***)s->targetWindow==s->targetTable)*(void***)s->targetWindow=s->targetOriginalTable;
     s->targetWindow=nullptr;s->frobDrawPass=false;
 }
@@ -1122,6 +1153,28 @@ void UVRRenderDevice::DrawGouraudPolygon(FSceneNode* frame,FTextureInfo& info,FT
     }
     state->eye=previousEye;
 }
+// Keep the size and colour of the game's accuracy brackets, but centre them on the
+// aim point.
+static bool drawAimBracket(GameState* s,FSceneNode* frame,FTextureInfo& info,const TCHAR* name,float x,float y,float xl,float yl,const FPlane& color,DWORD flags){
+    if(!s->augDrawPass||!s->augWindow||s->eye>=0||!s->haveEyeViews||_wcsicmp(name,TEXT("Solid"))!=0)return false;
+    const float width=floatProperty(s->augWindow,TEXT("width")),height=floatProperty(s->augWindow,TEXT("height"));if(width<=0||height<=0)return false;
+    const float unit=frame->FX/width,centreX=(floorf(width*.5f)-.5f)*unit,centreY=(floorf(height*.5f)-.5f)*unit;
+    if(!seated::accuracyBracket(x,y,xl,yl,centreX,centreY,unit,floatProperty(s->augWindow,TEXT("corner"))))return false;
+    if(s->menu.open)return true;
+    auto material=texture(s,&info,(flags&PF_Masked)!=0);const float angle=s->hudWidth/s->hudDistance/frame->FX;
+    const int idx[]={0,1,2,0,2,3};
+    for(int e=0;e<2;++e){
+        const auto target=seated::projectTarget(s->eyeCameras[e],plain(s->aimPoint),s->tangents[e]);if(!target.visible)continue;
+        // Lines thinner than a pixel would flicker as the aim moves.
+        const auto& t=s->tangents[e];const float growX=Max(0.f,1.5f*fabsf(t[1]-t[0])/(s->width*angle)-xl)*.5f,growY=Max(0.f,1.5f*fabsf(t[3]-t[2])/(s->height*angle)-yl)*.5f;
+        const float xx[]={x-growX,x+xl+growX,x+xl+growX,x-growX},yy[]={y-growY,y-growY,y+yl+growY,y+yl+growY};
+        GameVertex vertices[6]{};for(int i=0;i<6;++i){const int n=idx[i];auto& out=vertices[i];
+            const auto point=seated::besideTarget(target,(xx[n]-centreX)*angle,(yy[n]-centreY)*angle,s->tangents[e]);
+            out.x=point.x;out.y=point.y;out.w=1;out.u=out.v=.5f;out.r=color.X;out.g=color.Y;out.b=color.Z;out.a=1;
+        }gameGPUDraw(s->gpu,e,vertices,6,material,nullptr,flags,true);
+    }
+    return true;
+}
 void UVRRenderDevice::DrawTile(FSceneNode* frame,FTextureInfo& info,FLOAT x,FLOAT y,FLOAT xl,FLOAT yl,FLOAT u,FLOAT v,FLOAT ul,FLOAT vl,FSpanBuffer*,FLOAT z,FPlane color,FPlane fog,DWORD flags){
     if(!state||!state->tracking)return;
     const TCHAR* name=info.Texture?info.Texture->GetName():TEXT("None");
@@ -1130,6 +1183,7 @@ void UVRRenderDevice::DrawTile(FSceneNode* frame,FTextureInfo& info,FLOAT x,FLOA
     // The native crosshair is screen-space. Keep only the stereo trace reticle;
     // scope/binocular textures have separate names and remain visible.
     if(_wcsicmp(name,TEXT("CrossSquare"))==0||_wcsicmp(name,TEXT("Crosshairs"))==0){++state->legacyCrosshairSuppressed;state->reticleRequested=true;return;}
+    if(drawAimBracket(state,frame,info,name,x,y,xl,yl,color,flags))return;
     if(state->frobDrawPass&&state->haveEyeViews){
         auto selected=objectProperty(state->viewport->Actor,TEXT("FrobTarget"));if(!selected)return;
         // First sixteen Solid tiles: native bracket arms and their shadows.
