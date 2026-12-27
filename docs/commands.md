@@ -23,6 +23,8 @@ These defaults are for PSVR2 Sense controllers. "Stick click" means pressing the
 
 The last grip pressed selects the pointing controller, which stays active after release. Press the other grip to switch hands. Choose **Use mouse aiming** in the selector (or run `VRPOINTEROFF`) to leave controller pointing without snapping the view; mouse turns then move view and aim together while preserving their offset. L2 can click native menus when the left controller is the pointer; R2 can click with either pointer. The rendered weapon remains the original game model, not a fully tracked hand model.
 
+In conversations, point at a choice and press R2, or push the right stick up or down to highlight one and confirm with R2, right stick click or the jump button. The jump button also advances the dialogue.
+
 The control selector is a renderer panel at the same virtual distance as the HUD. It does not pause the game. Movement and weapon input are suppressed while it is open. It offers reload, put-away, scope, ammunition switching, objectives, augmentation/skills screens, augmentation slots 0-9, deactivate-all augmentations, laser, quick save, inventory and the main menu. An unavailable augmentation uses the game's normal feedback. Triangle cancels without activating an entry.
 
 ## Editing controls

@@ -62,6 +62,14 @@ inline Vec3 hudEyePoint(const Orientation& eye,Vec3 eyeOffset,float u,float v,fl
     const Vec3 relative=hudTilt({(u-.5f)*width,(.5f-v)*height,-distance},downDegrees)-eyeOffset*48.f;
     return {dot(relative,eye.right),-dot(relative,eye.up),-dot(relative,eye.back)};
 }
+// One step per stick push: 1 for up, -1 for down. Mostly sideways pushes are
+// ignored. The stick must return near the middle before the next step.
+inline int stickStep(bool& armed,float x,float y){
+    if(!std::isfinite(x)||!std::isfinite(y))return 0;
+    if(std::abs(y)<.35f){armed=true;return 0;}
+    if(!armed||std::abs(y)<.7f||std::abs(y)<1.5f*std::abs(x))return 0;
+    armed=false;return y>0?1:-1;
+}
 struct HudPointer {bool hit=false;float u=0,v=0;};
 inline HudPointer intersectHud(Vec3 origin,Vec3 direction,float distance,float width,float height,float downDegrees=0){
     origin=hudTilt(origin,-downDegrees);direction=hudTilt(direction,-downDegrees);

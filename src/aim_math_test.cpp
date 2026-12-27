@@ -41,6 +41,15 @@ int main(){
     auto rightEye=composeEye(body,identity,{},identity,rightOffset,48);
     const auto close=body.origin+body.forward*100;
     require(projectTarget(leftEye,close,symmetric).x>0&&projectTarget(rightEye,close,symmetric).x<0,"Eyes must converge on a common close target");
+    {
+        bool armed=false;
+        require(stickStep(armed,0,1)==0,"A stick already pushed must not step");
+        require(stickStep(armed,0,0)==0&&stickStep(armed,0,.5f)==0&&stickStep(armed,0,1)==1,"Up must step once past the threshold");
+        require(stickStep(armed,0,1)==0&&stickStep(armed,0,.5f)==0&&stickStep(armed,0,1)==0,"A held stick must step once");
+        require(stickStep(armed,0,0)==0&&stickStep(armed,.1f,-.9f)==-1,"Down must step after returning to the middle");
+        stickStep(armed,0,0);
+        require(stickStep(armed,1,.3f)==0&&stickStep(armed,.7f,.7f)==0,"Sideways pushes must not step");
+    }
     const float closeDisparity=projectTarget(leftEye,close,symmetric).x-projectTarget(rightEye,close,symmetric).x;
     const float farDisparity=projectTarget(leftEye,aim,symmetric).x-projectTarget(rightEye,aim,symmetric).x;
     require(closeDisparity>farDisparity*9,"Stereo convergence must depend on target depth");

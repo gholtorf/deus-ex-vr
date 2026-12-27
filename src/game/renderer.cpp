@@ -54,6 +54,9 @@ struct GameState {
     float hudDownDegrees=0,menuDownDegrees=0;
     float viewModelScale=1.f;
     bool nativeMenuOpen=false;
+    // Conversation choice picked with the stick; the pointer waits until it moves away.
+    bool choiceArmed=false,stickChoice=false,choiceHeld=false;
+    float choiceU=0,choiceV=0;
     bool uiPoint=true,visualDirty=false;
     float uiBrightness=1.f;
     bool benchmark=false;
@@ -313,6 +316,28 @@ static bool connectedDigital(vr::VRActionHandle_t action){
         vr::VRInput()->GetOriginTrackedDeviceInfo(data.activeOrigin,&origin,sizeof(origin))==vr::VRInputError_None&&origin.trackedDeviceIndex!=vr::k_unTrackedDeviceIndexInvalid&&
         vr::VRSystem()->IsTrackedDeviceConnected(origin.trackedDeviceIndex)&&vr::VRSystem()->GetTrackedDeviceClass(origin.trackedDeviceIndex)==vr::TrackedDeviceClass_Controller;
 }
+// The third-person conversation window sits outside the game's window stack.
+static UObject* conversationWindow(APlayerPawn* player){
+    auto talk=propertyObject(player,TEXT("conPlay"));return talk?propertyObject(talk,TEXT("conWinThird")):nullptr;
+}
+static bool conversationChoices(APlayerPawn* player){
+    auto window=conversationWindow(player);auto count=window?FindField<UIntProperty>(window->GetClass(),TEXT("numChoices")):nullptr;
+    return count&&count->Offset>=0&&count->Offset+(INT)sizeof(INT)<=window->GetClass()->PropertiesSize&&*(INT*)((BYTE*)window+count->Offset)>0;
+}
+static void conversationControls(GameState* s,const bool* held,bool available){
+    auto player=s->viewport->Actor;if(!conversationWindow(player)){s->choiceArmed=false;return;}
+    const auto key=[&](EInputKey k){controllerKey(s,k,true);controllerKey(s,k,false);};
+    const auto pressed=[&](int i){return held[i]&&!s->buttonHeld[i];};
+    // Jump advances the conversation, like Enter on the keyboard.
+    if(!conversationChoices(player)){s->choiceArmed=false;if(pressed(6))key(IK_Enter);return;}
+    vr::InputAnalogActionData_t axis{};vr::InputOriginInfo_t origin{};
+    if(available&&vr::VRInput()->GetAnalogActionData(s->menuAxis,&axis,sizeof(axis),vr::k_ulInvalidInputValueHandle)==vr::VRInputError_None&&axis.bActive&&
+       vr::VRInput()->GetOriginTrackedDeviceInfo(axis.activeOrigin,&origin,sizeof(origin))==vr::VRInputError_None&&origin.trackedDeviceIndex!=vr::k_unTrackedDeviceIndexInvalid&&s->vr->IsTrackedDeviceConnected(origin.trackedDeviceIndex))
+        if(const int step=seated::stickStep(s->choiceArmed,axis.x,axis.y)){key(step>0?IK_Up:IK_Down);s->stickChoice=true;s->choiceHeld=false;}
+    // Fire takes the choice highlighted with the stick, not the one under the pointer.
+    const bool fire=s->stickChoice&&pressed(1);
+    if(fire||pressed(6)||pressed(7)){if(fire)s->consumeFire=true;s->stickChoice=false;key(IK_Enter);}
+}
 static void stopControllerAim(GameState* s){
     // Release the hand without resetting the pawn aim or rotating the view.
     s->controllerAim=false;s->pointerPawn=nullptr;
@@ -349,13 +374,21 @@ static void updateControllerPointer(GameState* s,bool available){
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount]{};s->vr->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding,0,poses,vr::k_unMaxTrackedDeviceCount);
     if(!poses[0].bPoseIsValid||!poses[index].bPoseIsValid||!poses[index].bDeviceIsConnected){stopControllerAim(s);return;}
     auto root=propertyObject(s->viewport->Actor,TEXT("rootWindow"));
-    if(windowStackCount(root)>0){
+    const bool window=windowStackCount(root)>0,choosing=!window&&conversationChoices(s->viewport->Actor);
+    if(!choosing)s->stickChoice=false;
+    if(window||choosing){
         stopControllerAim(s);const auto& head=poses[0].mDeviceToAbsoluteTracking;const auto& hand=poses[index].mDeviceToAbsoluteTracking;
         const auto delta=col(hand,3)-col(head,3),direction=col(hand,2)*-1.f;
         const seated::Vec3 origin{seated::dot(delta,col(head,0)),seated::dot(delta,col(head,1)),seated::dot(delta,col(head,2))};
         const seated::Vec3 forward{seated::dot(direction,col(head,0)),seated::dot(direction,col(head,1)),seated::dot(direction,col(head,2))};
-        const auto hit=seated::intersectHud(origin,forward,s->hudDistance/48.f,s->hudWidth/48.f,s->hudWidth*s->height/s->width/48.f,s->menuDownDegrees);
-        if(hit.hit)setMenuPointer(s,hit.u,hit.v);
+        const auto hit=seated::intersectHud(origin,forward,s->hudDistance/48.f,s->hudWidth/48.f,s->hudWidth*s->height/s->width/48.f,choosing?s->hudDownDegrees:s->menuDownDegrees);
+        if(!hit.hit)return;
+        if(s->stickChoice){
+            if(!s->choiceHeld){s->choiceHeld=true;s->choiceU=hit.u;s->choiceV=hit.v;}
+            if(std::abs(hit.u-s->choiceU)<.05f&&std::abs(hit.v-s->choiceV)<.05f)return;
+            s->stickChoice=false;
+        }
+        setMenuPointer(s,hit.u,hit.v);
     }else if(movementUIReady(s->viewport->Actor))applyWorldPointer(s,poses[index].mDeviceToAbsoluteTracking);
     else stopControllerAim(s);
 }
@@ -406,6 +439,7 @@ static void sampleControllerButtons(GameState* s){
         if(i==6&&movementUIReady(player)){controllerKey(s,IK_Space,true);controllerKey(s,IK_Space,false);}
     }
     if(wasMenu&&held[1]&&!s->buttonHeld[1]){executeMenu(s);s->consumeFire=true;}
+    conversationControls(s,held,available);
     if(!held[1])s->consumeFire=false;
     const bool blocked=wasMenu||s->menu.open;
     // Use the game's event path, including normal mouse release/held-fire logic.
