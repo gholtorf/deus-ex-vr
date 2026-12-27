@@ -330,7 +330,7 @@ static void applyWorldPointer(GameState* s,const vr::HmdMatrix34_t& hand){
     const auto handOrigin=body.origin+body.worldDirection(seated::unrealDirection(s->anchor.direction(col(hand,3)-s->anchor.position)))*48.f;
     const auto handDirection=body.worldDirection(seated::unrealDirection(s->anchor.direction(col(hand,2)*-1.f)));
     FVector start=engine(handOrigin),target=start+engine(handDirection)*8192.f;FCheckResult hit(1.f);
-    s->currentLevel->SingleLineCheck(hit,player,target,start,TRACE_AllColliding);if(hit.Time<1.f)target=hit.Location;
+    s->currentLevel->SingleLineCheck(hit,player,target,start,TRACE_ProjTargets);if(hit.Time<1.f)target=hit.Location;
     auto held=objectProperty(player,TEXT("inHand"));const bool weapon=held&&held->IsA(AWeapon::StaticClass());
     const FVector origin=player->Location+FVector(0,0,weapon?player->EyeHeight:player->BaseEyeHeight);
     if((target-origin).SizeSquared()>1.f)player->ViewRotation=(target-origin).Rotation();
