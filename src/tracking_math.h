@@ -7,9 +7,11 @@ inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
 inline Vec3 operator-(Vec3 a, Vec3 b) { return {a.x-b.x,a.y-b.y,a.z-b.z}; }
 inline Vec3 unrealDirection(Vec3 v) { return {-v.z,v.x,v.y}; }
 struct Clip { float x,y,z,w; };
+// t is GetProjectionRaw output {left,right,top,bottom}. As in GetProjectionMatrix, the
+// upper edge is at +t[3] and the lower edge at t[2] with Y up. p.y points down.
 inline Clip projectUnrealView(Vec3 p,const float t[4]) {
     return {(2*p.x-(t[1]+t[0])*p.z)/(t[1]-t[0]),
-            (-2*p.y+(t[3]+t[2])*p.z)/(t[3]-t[2]),p.z-0.5f,p.z};
+            (-2*p.y-(t[3]+t[2])*p.z)/(t[3]-t[2]),p.z-0.5f,p.z};
 }
 inline Vec3 yawRotate(Vec3 v, float a) {
     const float c=std::cos(a), s=std::sin(a);
