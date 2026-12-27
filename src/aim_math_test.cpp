@@ -113,5 +113,10 @@ int main(){
     movement=headRelativeMove(1,0,{0,0,1});near(movement.forward,1,"Vertical gaze needs a stable movement fallback");
     auto stick=stickAxes(.1f,.1f);near(stick.forward,0,"Stick deadzone must prevent creep");
     stick=stickAxes(1,1);near(std::sqrt(stick.forward*stick.forward+stick.right*stick.right),1,"Diagonal stick must not exceed full scale");
-    std::cout<<"Passed: 135 head poses, fixed body aim, reticle response, depth convergence, behind-head rejection, body turns, recenter, asymmetric projection, camera effects, shared HUD plane, head-relative movement and stick deadzone.\n";
+    require(smoothTurn(.2f,.01f,180.f)==0&&smoothTurn(1.f,.01f,0.f)==0,"Turn deadzone and zero speed must not turn");
+    for(float delta:{0.f,-1.f,-.011f,2.f})require(smoothTurn(1.f,delta,180.f)==0,"Invalid frame times must not turn");
+    require(smoothTurn(.5f,.01f,180.f)==82&&smoothTurn(-.5f,.01f,180.f)==-82,"Half deflection must turn at quarter speed in both directions");
+    for(int hz:{72,90,120}){int total=0;for(int i=0;i<hz;++i)total+=smoothTurn(1.f,1.f/hz,180.f);
+        require(std::abs(total-32768)<=hz,"Turn speed must not depend on frame rate");}
+    std::cout<<"Passed: 135 head poses, fixed body aim, reticle response, depth convergence, behind-head rejection, body turns, recenter, asymmetric projection, camera effects, shared HUD plane, head-relative movement, stick deadzone and smooth turning.\n";
 }

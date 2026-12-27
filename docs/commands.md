@@ -9,6 +9,7 @@ These defaults are for PSVR2 Sense controllers. "Stick click" means pressing the
 | Right X | Next belt item; wraps around and includes keys and tools |
 | Right Circle | Toggle crouch on/off |
 | Right stick click | Open control selector; click again to activate selected action |
+| Right stick left/right, selector closed | Smooth turning, if `TurnSpeed` is set |
 | Right stick, selector open | Up/down browse; left/right move six entries |
 | R2, selector open | Confirm selection; this press is consumed so it does not fire |
 | Left Triangle | Cancel selector; otherwise Escape |
@@ -26,6 +27,8 @@ The last grip pressed selects the pointing controller, which stays active after 
 The control selector is a renderer panel at the same virtual distance as the HUD. It does not pause the game. Movement and weapon input are suppressed while it is open. It offers reload, put-away, scope, ammunition switching, objectives, augmentation/skills screens, augmentation slots 0-9, deactivate-all augmentations, laser, quick save, inventory and the main menu. An unavailable augmentation uses the game's normal feedback. Triangle cancels without activating an entry.
 
 ## Editing controls
+
+For smooth turning, set `[Input] TurnSpeed` in `System/DeusExVR-controls.ini` to the right stick's top speed in degrees per second, up to 360. The default 0 turns it off.
 
 There are three separate settings systems:
 

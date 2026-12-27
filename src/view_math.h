@@ -89,6 +89,13 @@ inline MoveAxes stickAxes(float x,float y,float deadzone=.2f){
     const float scale=(std::min(1.f,magnitude)-deadzone)/((1.f-deadzone)*magnitude);
     return {y*scale,x*scale};
 }
+// Yaw change in Unreal units (65536 per turn). The squared response keeps small
+// deflections precise. Input pumps can pass zero or negative deltas: ignore them.
+inline int smoothTurn(float axis,float delta,float degreesPerSecond,float deadzone=.25f){
+    if(!std::isfinite(axis)||!std::isfinite(delta)||delta<=0||delta>.25f||std::abs(axis)<deadzone)return 0;
+    axis=std::max(-1.f,std::min(1.f,axis));
+    return static_cast<int>(std::lround(axis*std::abs(axis)*std::min(delta,.05f)*degreesPerSecond*65536.f/360.f));
+}
 inline ReticleProjection projectTarget(const Camera& eye,Vec3 target,const float tangents[4]){
     const auto p=eye.viewPoint(target);
     if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||p.z<=0.5f)return {};

@@ -95,6 +95,8 @@ struct GameState {
     APlayerPawn* viewPawn=nullptr;
     APlayerPawn* pointerPawn=nullptr;
     uint64_t worldPointerUpdates=0;
+    float turnSpeed=0;
+    uint64_t turnFrame=~uint64_t(0);
     uint64_t menuPointerUpdates=0;
     bool simButtons=false;
     int simButtonTick=0;
@@ -359,7 +361,15 @@ static void updateControllerPointer(GameState* s,bool available){
     }else if(movementUIReady(s->viewport->Actor))applyWorldPointer(s,poses[index].mDeviceToAbsoluteTracking);
     else stopControllerAim(s);
 }
-static void sampleControllerButtons(GameState* s){
+static void applySmoothTurn(GameState* s,float axis,float delta){
+    // ReadInput can run more than once per frame; turn at most once.
+    auto player=s->viewport->Actor;if(s->turnSpeed<=0||s->turnFrame==s->frames||!movementUIReady(player))return;
+    const int turn=seated::smoothTurn(axis,delta,s->turnSpeed);if(!turn)return;
+    s->turnFrame=s->frames;player->ViewRotation.Yaw+=turn;
+    // Keep the view and the hand ray turning with the body.
+    if(s->controllerAim)s->controllerViewBase.Yaw+=turn;
+}
+static void sampleControllerButtons(GameState* s,float delta){
     const bool available=s->vr&&s->tracking&&s->inputActionsReady&&s->vr->IsInputAvailable()&&vr::VRCompositor()->CanRenderScene();
     bool held[10]{};
     auto player=s->viewport->Actor;
@@ -390,9 +400,10 @@ static void sampleControllerButtons(GameState* s){
         if(t==730&&s->menu.open){s->menu.selected=4;s->menu.dirty=true;}
         if(t==840){GLog->Log(TEXT("[DeusExVR] Synthetic controller button test complete"));appRequestExit(0);}
     }
-    if(s->menu.open&&available){vr::InputAnalogActionData_t axis{};vr::InputOriginInfo_t origin{};
+    if(available&&(s->menu.open||s->turnSpeed>0)){vr::InputAnalogActionData_t axis{};vr::InputOriginInfo_t origin{};
         if(vr::VRInput()->GetAnalogActionData(s->menuAxis,&axis,sizeof(axis),vr::k_ulInvalidInputValueHandle)==vr::VRInputError_None&&axis.bActive&&
-           vr::VRInput()->GetOriginTrackedDeviceInfo(axis.activeOrigin,&origin,sizeof(origin))==vr::VRInputError_None&&origin.trackedDeviceIndex!=vr::k_unTrackedDeviceIndexInvalid&&s->vr->IsTrackedDeviceConnected(origin.trackedDeviceIndex))s->menu.move(axis.x,axis.y);}
+           vr::VRInput()->GetOriginTrackedDeviceInfo(axis.activeOrigin,&origin,sizeof(origin))==vr::VRInputError_None&&origin.trackedDeviceIndex!=vr::k_unTrackedDeviceIndexInvalid&&s->vr->IsTrackedDeviceConnected(origin.trackedDeviceIndex)){
+            if(s->menu.open)s->menu.move(axis.x,axis.y);else applySmoothTurn(s,axis.x,delta);}}
     for(int i=0;i<10;++i)if(held[i]&&!s->buttonHeld[i]){
         ++s->buttonPresses;GLog->Logf(TEXT("[DeusExVR] Controller button press=%d total=%I64u"),i,s->buttonPresses);
         if(i==2&&wasMenu){s->menu.open=false;continue;}
@@ -441,7 +452,7 @@ static void __fastcall readInputHook(UInput* input,void*,FLOAT delta,FOutputDevi
         memset(s->buttonHeld,0,sizeof(s->buttonHeld));return;
     }
     const auto controller=delta!=0?sampleSense(s):seated::MoveAxes{};
-    if(delta!=0&&(s->vr||s->simButtons))sampleControllerButtons(s);
+    if(delta!=0&&(s->vr||s->simButtons))sampleControllerButtons(s,delta);
     auto player=s->viewport->Actor;
     const HWND window=(HWND)s->viewport->GetWindow(),foreground=GetForegroundWindow();
     if(s->frames%300==0&&s->inputDiagnosticFrame!=s->frames){s->inputDiagnosticFrame=s->frames;
@@ -914,6 +925,7 @@ UBOOL UVRRenderDevice::Init(UViewport* v,INT x,INT y,INT,UBOOL){
         state->leanDeadzone=Max(1,Min(20,(int)GetPrivateProfileIntW(L"Input",L"LeanDeadzoneCm",4,controlPath)))*.01f;
         state->leanTiltDeadzone=(float)Max(2,Min(45,(int)GetPrivateProfileIntW(L"Input",L"LeanTiltDeadzoneDegrees",8,controlPath)));
         state->leanMax=Max(5,Min(60,(int)GetPrivateProfileIntW(L"Input",L"LeanMaxCm",25,controlPath)))*.48f;
+        state->turnSpeed=(float)Max(0,Min(360,(int)GetPrivateProfileIntW(L"Input",L"TurnSpeed",0,controlPath)));
         state->simEquip=state->simScenario&&GetPrivateProfileIntW(L"DeusExVR",L"SimEquipWeapon",1,state->iniPath)!=0;
         state->simMovement=state->desktopSimulation&&!state->simScenario&&GetPrivateProfileIntW(L"DeusExVR",L"SimMovementScenario",0,state->iniPath)!=0;
         if(state->simMovement){fopen_s(&state->movementAudit,"VR-movement-audit.csv","w");if(!state->movementAudit)throw std::runtime_error("Cannot create movement audit");fprintf(state->movementAudit,"phase,deltaX,deltaY,deltaZ,aimMutation\n");}
