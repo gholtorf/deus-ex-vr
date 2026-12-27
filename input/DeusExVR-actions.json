@@ -81,6 +81,10 @@
     {
       "controller_type": "playstation_vr2_sense",
       "binding_url": "DeusExVR-bindings-psvr2.json"
+    },
+    {
+      "controller_type": "oculus_touch",
+      "binding_url": "DeusExVR-bindings-touch.json"
     }
   ],
   "localization": [
