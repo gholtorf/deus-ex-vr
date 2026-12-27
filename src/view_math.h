@@ -22,6 +22,11 @@ inline Orientation headOrientation(float yaw,float pitch,float roll){
     };
     return {transform({1,0,0}),transform({0,1,0}),transform({0,0,1})};
 }
+// Pitch a controller's local back axis so the pointer (-back) aims lower.
+inline Vec3 pointerBack(Vec3 up,Vec3 back,float degrees){
+    const float angle=degrees*3.14159265358979323846f/180.f;
+    return up*std::sin(angle)+back*std::cos(angle);
+}
 struct Camera {
     Vec3 origin{};
     Vec3 forward{1,0,0},right{0,1,0},up{0,0,1};

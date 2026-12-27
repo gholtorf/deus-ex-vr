@@ -89,6 +89,8 @@ struct GameState {
     vr::VRActionHandle_t pointerActions[2]{};
     bool gripHeld[2]{};
     int pointerHand=-1;
+    bool pointerPitchAuto=true;
+    float pointerPitch=0;
     bool controllerAim=false;
     bool independentAim=false;
     FRotator controllerViewBase,lastAimRotation;
@@ -337,6 +339,13 @@ static void applyWorldPointer(GameState* s,const vr::HmdMatrix34_t& hand){
     player->aMouseX=player->aMouseY=player->aBaseX=player->aTurn=player->aLookUp=0;
     ++s->worldPointerUpdates;
 }
+static float controllerPointerPitch(GameState* s,vr::TrackedDeviceIndex_t index){
+    if(!s->pointerPitchAuto)return s->pointerPitch;
+    // SteamVR's Touch models put openxr_aim 39.4 degrees below the raw pose.
+    // Other controllers keep their raw pointing direction.
+    char type[128]{};s->vr->GetStringTrackedDeviceProperty(index,vr::Prop_ControllerType_String,type,sizeof(type));
+    return strcmp(type,"oculus_touch")==0?39.4f:0.f;
+}
 static void updateControllerPointer(GameState* s,bool available){
     if(!available){stopControllerAim(s);s->pointerHand=-1;s->gripHeld[0]=s->gripHeld[1]=false;return;}
     bool grip[]={connectedDigital(s->pointerActions[0]),connectedDigital(s->pointerActions[1])};
@@ -348,15 +357,18 @@ static void updateControllerPointer(GameState* s,bool available){
     const auto index=s->vr->GetTrackedDeviceIndexForControllerRole(role);if(index==vr::k_unTrackedDeviceIndexInvalid){stopControllerAim(s);return;}
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount]{};s->vr->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding,0,poses,vr::k_unMaxTrackedDeviceCount);
     if(!poses[0].bPoseIsValid||!poses[index].bPoseIsValid||!poses[index].bDeviceIsConnected){stopControllerAim(s);return;}
+    auto hand=poses[index].mDeviceToAbsoluteTracking;
+    const auto aimBack=seated::pointerBack(col(hand,1),col(hand,2),controllerPointerPitch(s,index));
+    hand.m[0][2]=aimBack.x;hand.m[1][2]=aimBack.y;hand.m[2][2]=aimBack.z;
     auto root=propertyObject(s->viewport->Actor,TEXT("rootWindow"));
     if(windowStackCount(root)>0){
-        stopControllerAim(s);const auto& head=poses[0].mDeviceToAbsoluteTracking;const auto& hand=poses[index].mDeviceToAbsoluteTracking;
+        stopControllerAim(s);const auto& head=poses[0].mDeviceToAbsoluteTracking;
         const auto delta=col(hand,3)-col(head,3),direction=col(hand,2)*-1.f;
         const seated::Vec3 origin{seated::dot(delta,col(head,0)),seated::dot(delta,col(head,1)),seated::dot(delta,col(head,2))};
         const seated::Vec3 forward{seated::dot(direction,col(head,0)),seated::dot(direction,col(head,1)),seated::dot(direction,col(head,2))};
         const auto hit=seated::intersectHud(origin,forward,s->hudDistance/48.f,s->hudWidth/48.f,s->hudWidth*s->height/s->width/48.f,s->menuDownDegrees);
         if(hit.hit)setMenuPointer(s,hit.u,hit.v);
-    }else if(movementUIReady(s->viewport->Actor))applyWorldPointer(s,poses[index].mDeviceToAbsoluteTracking);
+    }else if(movementUIReady(s->viewport->Actor))applyWorldPointer(s,hand);
     else stopControllerAim(s);
 }
 static void sampleControllerButtons(GameState* s){
@@ -905,6 +917,8 @@ UBOOL UVRRenderDevice::Init(UViewport* v,INT x,INT y,INT,UBOOL){
         if(state->simButtons){fopen_s(&state->buttonAudit,"VR-button-audit.csv","w");if(!state->buttonAudit)throw std::runtime_error("Cannot create button audit");fprintf(state->buttonAudit,"tick,fire,uiReady,weapon,presses,duck,velocityZ,aimYaw,cameraForwardX,cameraForwardY,controllerAim,menuOpen,menuSelected\n");}
         wchar_t controlPath[MAX_PATH];GetFullPathNameW(L"DeusExVR-controls.ini",MAX_PATH,controlPath,nullptr);
         state->menu.load(controlPath);
+        const int pointerPitch=(int)GetPrivateProfileIntW(L"Input",L"PointerPitchDegrees",-1,controlPath);
+        state->pointerPitchAuto=pointerPitch<0;state->pointerPitch=(float)Min(90,pointerPitch);
         state->headLean=GetPrivateProfileIntW(L"Input",L"HeadLean",1,controlPath)!=0;
         state->simLean=state->desktopSimulation&&GetPrivateProfileIntW(L"DeusExVR",L"SimLeanScenario",0,state->iniPath)!=0;
         state->simLoadSlot=state->desktopSimulation?GetPrivateProfileIntW(L"DeusExVR",L"SimLoadSlot",-1,state->iniPath):-1;

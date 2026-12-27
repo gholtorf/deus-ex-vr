@@ -35,6 +35,8 @@ There are three separate settings systems:
 
 SteamVR's binding system supports user customization: [Valve's SteamVR Input documentation](https://partner.steamgames.com/doc/features/steamvr/input?language=english).
 
+`[Input] PointerPitchDegrees` in `System/DeusExVR-controls.ini` sets how far below the raw controller direction the pointer aims, from 0 to 90. The default -1 uses 39.4 degrees for Quest Touch and no change for other controllers.
+
 ## Selector command reference
 
 | Command | Effect |

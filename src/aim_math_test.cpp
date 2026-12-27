@@ -103,6 +103,11 @@ int main(){
     const auto panelLeft=projectTarget(leftEye,panelCentre,symmetric),panelRight=projectTarget(rightEye,panelCentre,symmetric);
     require(panelLeft.x>0&&panelRight.x<0,"HUD eyes must converge onto the same panel point");
     near(panelLeft.y,panelRight.y,"Level HUD must not introduce vertical eye disparity");
+    for(float yaw:{-120.f,0.f,70.f})for(float pitch:{-20.f,0.f,39.4f,60.f}){
+        const auto h=headOrientation(yaw,pitch,0),lowered=headOrientation(yaw,pitch-39.4f,0);
+        require(length(pointerBack(h.up,h.back,39.4f)-lowered.back)<.0001f,"Pointer pitch must lower the ray without changing heading");
+        require(length(pointerBack(h.up,h.back,0)-h.back)<.0001f,"Zero pointer pitch must keep the raw controller ray");
+    }
     const bool noGrip[]={false,false},rightGrip[]={false,true},leftGrip[]={true,false};
     int pointer=selectedPointer(-1,rightGrip,noGrip);require(pointer==1,"Right grip press must select right controller");
     pointer=selectedPointer(pointer,noGrip,rightGrip);require(pointer==1,"Releasing grip must keep the selected controller");
