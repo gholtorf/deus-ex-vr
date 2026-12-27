@@ -23,6 +23,9 @@ static FSceneNode* __fastcall masterHook(URenderBase*,void*,UViewport*,FVector,F
 static void __fastcall worldHook(URenderBase*,void*,FSceneNode*);
 static void __fastcall actorHook(URenderBase*,void*,FSceneNode*,AActor*);
 static void drawAimReticle(GameState*);
+static GameTexture* texture(GameState*,FTextureInfo*,bool);
+// Half-width of the round scope picture as a tangent: about 35 degrees across.
+static constexpr float scopeTangent=.32f;
 static void __fastcall hudDrawHook(UObject*,void*,void*);
 static void __fastcall hudPostHook(UObject*,void*,void*);
 
@@ -44,8 +47,8 @@ struct GameState {
     FVector aimOrigin,aimDirection;
     FRotator aimRotation;
     FRotator gameRotation;
-    FCoords eyeCoords[2];
-    seated::Camera eyeCameras[2];
+    FCoords eyeCoords[3];
+    seated::Camera eyeCameras[3];
     seated::Camera headCamera;
     float hudDistance=96.f,hudWidth=115.2f;
     int eyeResolution=960,requestedResolution=960;
@@ -159,7 +162,10 @@ struct GameState {
     wchar_t levelName[128]{};
     FILE* audit=nullptr;
     wchar_t startMap[128]{};
-    float tangents[2][4]{};
+    float tangents[3][4]{};
+    // Magnified scope picture, rendered as eye 2 from the gun's aim.
+    float scopeZoom=1,aimDelta=0;
+    bool scopeReady=false;
     ~GameState(){
         restoreFrameTargetHook(this);
         if(input&&*(void***)input==inputTable)*(void***)input=inputOriginalTable;
@@ -317,6 +323,11 @@ static void stopControllerAim(GameState* s){
     // Release the hand without resetting the pawn aim or rotating the view.
     s->controllerAim=false;s->pointerPawn=nullptr;
 }
+static bool scopeVisible(APlayerPawn* player){
+    auto root=propertyObject(player,TEXT("rootWindow"));auto view=root?propertyObject(root,TEXT("scopeView")):nullptr;if(!view)return false;
+    auto p=FindField<UBoolProperty>(view->GetClass(),TEXT("bViewVisible"));
+    return p&&p->Offset>=0&&p->Offset+(INT)sizeof(DWORD)<=view->GetClass()->PropertiesSize&&(*(DWORD*)((BYTE*)view+p->Offset)&p->BitMask)!=0;
+}
 static void applyWorldPointer(GameState* s,const vr::HmdMatrix34_t& hand){
     auto player=s->viewport->Actor;if(!s->currentLevel||!s->anchor.ready||!movementUIReady(player))return;
     if(s->controllerAim&&s->pointerPawn!=player){s->controllerAim=false;s->pointerPawn=nullptr;}
@@ -329,6 +340,14 @@ static void applyWorldPointer(GameState* s,const vr::HmdMatrix34_t& hand){
     const seated::Camera body{plain(s->gameLocation),plain(axes.XAxis),plain(axes.YAxis),plain(axes.ZAxis)};
     const auto handOrigin=body.origin+body.worldDirection(seated::unrealDirection(s->anchor.direction(col(hand,3)-s->anchor.position)))*48.f;
     const auto handDirection=body.worldDirection(seated::unrealDirection(s->anchor.direction(col(hand,2)*-1.f)));
+    if(s->scopeZoom>1.f){
+        // Distance correction from hand to eye would jump between near and far
+        // surfaces. Magnified, follow the hand direction alone and steady it.
+        const FRotator wanted=engine(handDirection).Rotation();
+        player->ViewRotation.Yaw+=seated::steadyAim(player->ViewRotation.Yaw,wanted.Yaw,s->aimDelta);
+        player->ViewRotation.Pitch+=seated::steadyAim(player->ViewRotation.Pitch,wanted.Pitch,s->aimDelta);
+        player->aMouseX=player->aMouseY=player->aBaseX=player->aTurn=player->aLookUp=0;++s->worldPointerUpdates;return;
+    }
     FVector start=engine(handOrigin),target=start+engine(handDirection)*8192.f;FCheckResult hit(1.f);
     s->currentLevel->SingleLineCheck(hit,player,target,start,TRACE_AllColliding);if(hit.Time<1.f)target=hit.Location;
     auto held=objectProperty(player,TEXT("inHand"));const bool weapon=held&&held->IsA(AWeapon::StaticClass());
@@ -370,6 +389,7 @@ static void sampleControllerButtons(GameState* s){
     if(s->controlsPawn!=player){s->controlsPawn=player;s->crouchToggle=false;s->menu.open=false;s->duckInjected=false;}
     const bool wasMenu=s->menu.open;
     if(!movementUIReady(player)||(s->vr&&!available))s->menu.open=false;
+    s->scopeZoom=movementUIReady(player)&&scopeVisible(player)?seated::scopeZoom(player->FovAngle):1.f;
     if(s->vr)updateControllerPointer(s,available);
     if(available)for(int i=0;i<10;++i)held[i]=connectedDigital(s->buttonActions[i]);
     if(s->simButtons&&s->simSetup&&_wcsicmp(s->levelName,s->startMap)==0){
@@ -430,7 +450,7 @@ static void sampleControllerButtons(GameState* s){
     }
 }
 static void __fastcall readInputHook(UInput* input,void*,FLOAT delta,FOutputDevice& output){
-    auto s=active;if(!s)return;s->readInput(input,delta,output);++s->inputHookCalls;
+    auto s=active;if(!s)return;s->readInput(input,delta,output);++s->inputHookCalls;s->aimDelta=delta;
     // The engine pumps input during LoadMap/garbage collection. Old pawn UI
     // and level objects can already be destroyed even while the viewport still
     // references them. Never reflect or ray-trace through that transition.
@@ -628,7 +648,8 @@ static void __fastcall actorHook(URenderBase* render,void*,FSceneNode* frame,AAc
         ++s->weaponActorCalls;
         if(s->weaponActorCalls==1)GLog->Logf(TEXT("[DeusExVR] Equipped weapon draw: source=(%.2f,%.2f,%.2f) forward=(%.3f,%.3f,%.3f) actor=(%.2f,%.2f,%.2f) eye=%d"),frame->Coords.Origin.X,frame->Coords.Origin.Y,frame->Coords.Origin.Z,frame->Coords.ZAxis.X,frame->Coords.ZAxis.Y,frame->Coords.ZAxis.Z,actor->Location.X,actor->Location.Y,actor->Location.Z,s->eye);
     }
-    s->actor(render,frame,actor);s->renderingActor=previous;s->renderingWeapon=previousWeapon;
+    if(!(s->eye==2&&s->renderingWeapon))s->actor(render,frame,actor);
+    s->renderingActor=previous;s->renderingWeapon=previousWeapon;
 }
 static FSceneNode* __fastcall masterHook(URenderBase* render,void*,UViewport* viewport,FVector location,FRotator rotation,FScreenBounds* bounds){
     auto s=active;if(!s)return nullptr;
@@ -725,11 +746,54 @@ static void __fastcall worldHook(URenderBase* render,void*,FSceneNode* frame){
         s->eye=e;s->world(render,&eyeFrame);
         frame->Viewport->Actor->FovAngle=oldFov;
     }
+    if(s->scopeZoom>1.f&&scopeVisible(player)){
+        // Shots leave from BaseEyeHeight along ViewRotation, so the picture's centre is the point of aim.
+        const float half=scopeTangent/s->scopeZoom;const float edges[]={-half,half,-half,half};memcpy(s->tangents[2],edges,sizeof(edges));
+        const FLOAT oldFov=player->FovAngle;player->FovAngle=2.f*atanf(half*Max(1.f,static_cast<float>(frame->X)/frame->Y))*180.f/3.14159265359f;
+        FSceneNode scope=*frame;scope.Child=nullptr;scope.Sibling=nullptr;scope.Sprite=nullptr;scope.Draw[0]=scope.Draw[1]=scope.Draw[2]=nullptr;
+        scope.ComputeRenderSize();scope.ComputeRenderCoords(player->Location+FVector(0,0,player->BaseEyeHeight),player->ViewRotation);
+        s->eyeCoords[2]=scope.Coords;s->eyeCameras[2]={plain(scope.Coords.Origin),plain(scope.Coords.ZAxis),plain(scope.Coords.XAxis),plain(scope.Coords.YAxis)*-1.f};
+        FSpanBuffer span;span.AllocIndexForScreen(scope.X,scope.Y,&GSceneMem);scope.Span=&span;
+        s->eye=2;s->world(render,&scope);player->FovAngle=oldFov;s->scopeReady=true;
+    }
     if(player->ViewRotation!=viewBefore || player->Rotation!=actorBefore)++s->aimMutationViolations;
     s->eye=-1;s->haveEyeViews=true;++s->stereoFrames;
 }
+static void scopeVertex(GameState* s,int eye,GameVertex& out,float x,float y,float shade){
+    const float size=2.f*scopeTangent*s->hudDistance;
+    const auto point=seated::hudEyePoint(orientation(s->eyeToHead[eye]),col(s->eyeToHead[eye],3),x,y,s->hudDistance,size,size,s->hudDownDegrees);
+    const auto clip=seated::projectUnrealView(point,s->tangents[eye]);
+    out.x=clip.x;out.y=clip.y;out.z=clip.w*.5f;out.w=clip.w;out.u=x;out.v=y;out.r=out.g=out.b=shade;out.a=1;
+}
+static void drawScopePicture(GameState* s){
+    auto picture=gameGPUScope(s->gpu);constexpr int segments=64;
+    for(int pass=0;pass<2;++pass)for(int eye=0;eye<2;++eye){
+        // A dark rim first, then the magnified view.
+        const float radius=pass?.5f:.53f;GameVertex vertices[segments*3]{};
+        for(int i=0;i<segments;++i){auto v=vertices+i*3;scopeVertex(s,eye,v[0],.5f,.5f,pass?1.f:0.f);
+            for(int k=0;k<2;++k){const float a=(i+k)*6.28318530718f/segments;scopeVertex(s,eye,v[1+k],.5f+radius*cosf(a),.5f+radius*sinf(a),pass?1.f:0.f);}}
+        gameGPUDraw(s->gpu,eye,vertices,segments*3,pass?picture:nullptr,nullptr,0,true);
+    }
+}
+// Replace the stock full-screen scope with a round picture on the HUD plane.
+static bool drawScopeTile(GameState* s,FSceneNode* frame,FTextureInfo& info,const TCHAR* name,float x,float y,float xl,float yl,float u,float v,float ul,float vl,const FPlane& color,DWORD flags){
+    if(!s->scopeReady||s->eye>=0)return false;
+    if(_wcsicmp(name,TEXT("Solid"))==0){
+        const bool black=color.X+color.Y+color.Z<.01f,left=x<1.f,right=x+xl>frame->FX-1.f;
+        return black&&((left&&right&&yl>8.f)||((left||right)&&yl>250.f&&yl<260.f));
+    }
+    const bool scope=_wcsnicmp(name,TEXT("HUDScope"),8)==0,binoculars=_wcsnicmp(name,TEXT("HUDBinocular"),12)==0;if(!scope&&!binoculars)return false;
+    if(wcsstr(name,TEXT("View"))){if(_wcsicmp(name,TEXT("HUDBinocularView_2"))!=0)drawScopePicture(s);return true;}
+    const float area=scope?256.f:512.f;auto material=texture(s,&info,(flags&PF_Masked)!=0);
+    const float xx[]={x,x+xl,x+xl,x},yy[]={y,y,y+yl,y+yl},uu[]={u,u+ul,u+ul,u},vv[]={v,v,v+vl,v+vl};const int idx[]={0,1,2,0,2,3};
+    for(int e=0;e<2;++e){GameVertex vertices[6]{};for(int i=0;i<6;++i){const int n=idx[i];auto& out=vertices[i];
+        scopeVertex(s,e,out,(xx[n]-frame->FX*.5f)/area+.5f,(yy[n]-frame->FY*.5f)/area+.5f,1);
+        out.u=uu[n]/info.USize;out.v=vv[n]/info.VSize;out.r=color.X;out.g=color.Y;out.b=color.Z;
+    }gameGPUDraw(s->gpu,e,vertices,6,material,nullptr,flags,true);}
+    return true;
+}
 static void drawAimReticle(GameState* s){
-    if(!s->crosshairWanted||!s->reticleRequested||!s->haveEyeViews||s->viewport->Actor->bBehindView)return;
+    if(s->scopeReady||!s->crosshairWanted||!s->reticleRequested||!s->haveEyeViews||s->viewport->Actor->bBehindView)return;
     for(int eye=0;eye<2;++eye){
         auto target=seated::projectTarget(s->eyeCameras[eye],plain(s->aimPoint),s->tangents[eye]);if(!target.visible)continue;
         // Four arms around the traced gameplay target, with a fixed readable pixel size.
@@ -800,7 +864,8 @@ static void auditAim(GameState* s){
     char prefix[96];sprintf_s(prefix,"VRAim-%d-%s",s->simPhase,test.name);gameGPUCapture(s->gpu,prefix);
     GLog->Logf(TEXT("[DeusExVR] Desktop audit %d %hs: frob=%hs inHand=%hs aimMutations=%I64u cameraMathError=%.6f"),s->simPhase,test.name,objectName(frob).c_str(),objectName(objectProperty(player,TEXT("inHand"))).c_str(),s->aimMutationViolations,s->cameraMathError);
 }
-static GameTexture* texture(GameState* s,FTextureInfo* info,bool masked=false){
+static GameTexture* texture(GameState* s,FTextureInfo* info){return texture(s,info,false);}
+static GameTexture* texture(GameState* s,FTextureInfo* info,bool masked){
     if(!info)return nullptr;
     const uint64_t key=static_cast<uint64_t>(info->CacheID)^(masked?0x8000000000000000ull:0);
     auto found=s->textures.find(key);
@@ -1033,7 +1098,7 @@ void UVRRenderDevice::Lock(FPlane,FPlane,FPlane,DWORD,BYTE*,INT*){
         state->vr->GetProjectionRaw(static_cast<vr::EVREye>(e),&state->tangents[e][0],&state->tangents[e][1],&state->tangents[e][2],&state->tangents[e][3]);
         state->eyeToHead[e]=state->vr->GetEyeToHeadTransform(static_cast<vr::EVREye>(e));
     }
-    state->crosshairWanted=false;state->reticleRequested=false;
+    state->crosshairWanted=false;state->reticleRequested=false;state->scopeReady=false;
     if(state->loading||state->inputWaitingForWorld){const float black[]={0,0,0,1};gameGPUBegin(state->gpu,black);return;}
     state->nativeMenuOpen=windowStackCount(propertyObject(Viewport->Actor,TEXT("rootWindow")))>0;
     auto crosshairProperty=FindField<UBoolProperty>(Viewport->Actor->GetClass(),TEXT("bCrosshairVisible"));
@@ -1124,7 +1189,12 @@ void UVRRenderDevice::DrawGouraudPolygon(FSceneNode* frame,FTextureInfo& info,FT
 }
 void UVRRenderDevice::DrawTile(FSceneNode* frame,FTextureInfo& info,FLOAT x,FLOAT y,FLOAT xl,FLOAT yl,FLOAT u,FLOAT v,FLOAT ul,FLOAT vl,FSpanBuffer*,FLOAT z,FPlane color,FPlane fog,DWORD flags){
     if(!state||!state->tracking)return;
+    // Modulated tiles scale the scene by their texture alone. The game leaves the
+    // tile color black before drawing scope and binocular glass.
+    if(flags&PF_Modulated)color=FPlane(1,1,1,1);
     const TCHAR* name=info.Texture?info.Texture->GetName():TEXT("None");
+    if(state->eye==2&&z<=1.01f)return;
+    if(drawScopeTile(state,frame,info,name,x,y,xl,yl,u,v,ul,vl,color,flags))return;
     if(state->loggedTiles.size()<64&&state->loggedTiles.emplace(info.CacheID,true).second)
         GLog->Logf(TEXT("[DeusExVR] Tile texture=%s z=%.3f eye=%d rect=(%.1f,%.1f,%.1f,%.1f)"),name,z,state->eye,x,y,xl,yl);
     // The native crosshair is screen-space. Keep only the stereo trace reticle;

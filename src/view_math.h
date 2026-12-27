@@ -41,6 +41,20 @@ inline Camera composeEye(const Camera& body,const Orientation& head,Vec3 headDel
     return result;
 }
 struct ReticleProjection { bool visible=false;float x=0,y=0,depth=0; };
+// Stock zoom relative to the game's normal 75 degree view.
+inline float scopeZoom(float fov){
+    constexpr float half=3.14159265358979323846f/360.f;
+    if(!std::isfinite(fov)||fov<1.f||fov>=75.f)return 1.f;
+    return std::tan(75.f*half)/std::tan(fov*half);
+}
+// Steady a magnified aim: small hand tremor is damped, larger movement follows quickly.
+// Angles are Unreal units; the result is the change to apply this frame.
+inline int steadyAim(int current,int target,float delta){
+    int difference=(target-current)&0xFFFF;if(difference>32767)difference-=65536;
+    const float degrees=std::abs(difference)*360.f/65536.f;
+    const float follow=1.f-std::exp(-std::max(0.f,std::min(delta,.05f))*(1.f+degrees*2.f)/.12f);
+    return static_cast<int>(std::lround(difference*follow));
+}
 struct EyeResolution {int width,height;};
 inline EyeResolution stepResolution(int width,bool up){
     constexpr EyeResolution presets[]={{960,960},{1440,1440},{1920,1920},{2400,2400},{2844,2900},{3200,3200}};

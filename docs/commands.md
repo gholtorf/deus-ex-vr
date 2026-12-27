@@ -41,7 +41,7 @@ SteamVR's binding system supports user customization: [Valve's SteamVR Input doc
 | --- | --- |
 | `ReloadWeapon` | Reload held weapon |
 | `PutInHand` | Put away held item |
-| `ToggleScope` / `ToggleLaser` | Toggle equipped attachment |
+| `ToggleScope` / `ToggleLaser` | Toggle equipped attachment. The scope is a round magnified picture of where the weapon points |
 | `SwitchAmmo` | Cycle compatible ammunition |
 | `NextBeltItem` / `PrevBeltItem` | Native belt cycling |
 | `ShowInventoryWindow` | Inventory |

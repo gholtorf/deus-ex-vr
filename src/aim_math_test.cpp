@@ -34,6 +34,11 @@ int main(){
     require(leftReticle.visible&&leftReticle.x< -0.5f,"Looking right must move fixed aim left");
     require(rightReticle.visible&&rightReticle.x>0.5f,"Looking left must move fixed aim right");
     auto upward=composeEye(body,headOrientation(0,25,0),{},identity,{},48);
+    near(scopeZoom(75.f),1.f,"Normal view must not magnify");near(scopeZoom(0.f),1.f,"Invalid zoom must not magnify");
+    require(scopeZoom(15.f)>5.8f&&scopeZoom(15.f)<5.9f,"Narrow scope view must magnify");
+    require(steadyAim(100,100,.01f)==0&&steadyAim(65500,100,.05f)>0&&steadyAim(100,65500,.05f)<0,"Steady aim must take the short way round");
+    require(std::abs(steadyAim(0,50,.011f))<10&&steadyAim(0,1820,.011f)>1000,"Steady aim must damp tremor but follow real movement");
+    {int aim=0;for(int i=0;i<90;++i)aim+=steadyAim(aim,3000,.011f);require(std::abs(aim-3000)<=10,"Steady aim must settle on the hand direction");}
     require(projectTarget(upward,aim,symmetric).y<0,"Looking up must move fixed aim down");
     auto lean=composeEye(body,identity,{0.15f,0,0},identity,{},48);
     require(projectTarget(lean,aim,symmetric).x<0,"Leaning right must move fixed aim left");
