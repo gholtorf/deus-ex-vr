@@ -676,8 +676,12 @@ static void __fastcall worldHook(URenderBase* render,void*,FSceneNode* frame){
     }
     if(s->worldCalls==1)GLog->Logf(TEXT("[DeusExVR] Viewport=%dx%d rootFrame=%dx%d GPU=%dx%d"),frame->Viewport->SizeX,frame->Viewport->SizeY,frame->X,frame->Y,s->width,s->height);
     auto& pose=s->pose.mDeviceToAbsoluteTracking;
-    const FCoords body=GMath.UnitCoords/(s->independentAim?s->controllerViewBase:s->gameRotation);
     auto player=frame->Viewport->Actor;
+    // Conversations and other third-person cameras choose their own direction.
+    // The retained body direction only belongs to the first-person view.
+    auto talk=propertyObject(player,TEXT("conPlay"));
+    const bool directedCamera=player->bBehindView||(talk&&propertyObject(talk,TEXT("conWinThird")));
+    const FCoords body=GMath.UnitCoords/(s->independentAim&&!directedCamera?s->controllerViewBase:s->gameRotation);
     const FRotator viewBefore=player->ViewRotation,actorBefore=player->Rotation;
     // Gameplay aim and interaction selection belong to the pawn, not PlayerCalcView.
     s->aimRotation=player->ViewRotation;
