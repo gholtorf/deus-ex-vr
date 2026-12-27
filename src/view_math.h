@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 #include <algorithm>
 #include "tracking_math.h"
 
@@ -22,6 +23,11 @@ inline Orientation headOrientation(float yaw,float pitch,float roll){
     };
     return {transform({1,0,0}),transform({0,1,0}),transform({0,0,1})};
 }
+// Pitch a controller's local back axis so the pointer (-back) aims lower.
+inline Vec3 pointerBack(Vec3 up,Vec3 back,float degrees){
+    const float angle=degrees*3.14159265358979323846f/180.f;
+    return up*std::sin(angle)+back*std::cos(angle);
+}
 struct Camera {
     Vec3 origin{};
     Vec3 forward{1,0,0},right{0,1,0},up{0,0,1};
@@ -41,6 +47,20 @@ inline Camera composeEye(const Camera& body,const Orientation& head,Vec3 headDel
     return result;
 }
 struct ReticleProjection { bool visible=false;float x=0,y=0,depth=0; };
+// Stock zoom relative to the game's normal 75 degree view.
+inline float scopeZoom(float fov){
+    constexpr float half=3.14159265358979323846f/360.f;
+    if(!std::isfinite(fov)||fov<1.f||fov>=75.f)return 1.f;
+    return std::tan(75.f*half)/std::tan(fov*half);
+}
+// Steady a magnified aim: small hand tremor is damped, larger movement follows quickly.
+// Angles are Unreal units; the result is the change to apply this frame.
+inline int steadyAim(int current,int target,float delta){
+    int difference=(target-current)&0xFFFF;if(difference>32767)difference-=65536;
+    const float degrees=std::abs(difference)*360.f/65536.f;
+    const float follow=1.f-std::exp(-std::max(0.f,std::min(delta,.05f))*(1.f+degrees*2.f)/.12f);
+    return static_cast<int>(std::lround(difference*follow));
+}
 struct EyeResolution {int width,height;};
 inline EyeResolution stepResolution(int width,bool up){
     constexpr EyeResolution presets[]={{960,960},{1440,1440},{1920,1920},{2400,2400},{2844,2900},{3200,3200}};
@@ -61,6 +81,39 @@ inline Vec3 hudTilt(Vec3 p,float downDegrees){
 inline Vec3 hudEyePoint(const Orientation& eye,Vec3 eyeOffset,float u,float v,float distance,float width,float height,float downDegrees=0){
     const Vec3 relative=hudTilt({(u-.5f)*width,(.5f-v)*height,-distance},downDegrees)-eyeOffset*48.f;
     return {dot(relative,eye.right),-dot(relative,eye.up),-dot(relative,eye.back)};
+}
+// One step per stick push: 1 for up, -1 for down. Mostly sideways pushes are
+// turns. The stick must return near the middle before the next step.
+// Reaching the side limit makes the whole push a turn until the stick recenters.
+inline int stickStep(bool& armed,float x,float y,float push=.7f,float side=2.f){
+    if(!std::isfinite(x)||!std::isfinite(y))return 0;
+    if(std::abs(x)>=side){armed=false;return 0;}
+    if(std::abs(y)<.35f){if(side>1||std::abs(x)<.25f)armed=true;return 0;}
+    if(!armed||std::abs(y)<push||std::abs(y)<1.5f*std::abs(x))return 0;
+    armed=false;return y>0?1:-1;
+}
+// Quest Touch controllers get the Quest layout's extra stick and Use behavior.
+// Every other controller keeps the standard one. 0 or 1 overrides the choice.
+inline bool questControls(int setting,const char* type){
+    return setting<0?std::string_view(type?type:"")=="oculus_touch":setting!=0;
+}
+// Call on each touch-down with a millisecond clock. Two touches within the limit
+// make one double tap; resting or a third touch does not repeat it.
+inline bool doubleTap(unsigned& last,unsigned now,unsigned limit=400){
+    const bool hit=last!=0&&now-last<=limit;
+    last=hit?0:(now?now:1);
+    return hit;
+}
+// Separates a quick press (1, on release) from a hold (2, while still held).
+struct TapHold{bool wasDown=false,active=false,held=false;unsigned time=0;};
+inline int tapHold(TapHold& s,bool down,bool usable,unsigned now,unsigned wait=350){
+    const bool edge=down&&!s.wasDown;s.wasDown=down;
+    if(!usable){s.active=false;return 0;}
+    if(edge){s.active=true;s.held=false;s.time=now;}
+    if(!s.active)return 0;
+    if(!down){s.active=false;return s.held?0:1;}
+    if(s.held||now-s.time<wait)return 0;
+    s.held=true;return 2;
 }
 struct HudPointer {bool hit=false;float u=0,v=0;};
 inline HudPointer intersectHud(Vec3 origin,Vec3 direction,float distance,float width,float height,float downDegrees=0){
@@ -89,6 +142,13 @@ inline MoveAxes stickAxes(float x,float y,float deadzone=.2f){
     const float scale=(std::min(1.f,magnitude)-deadzone)/((1.f-deadzone)*magnitude);
     return {y*scale,x*scale};
 }
+// Yaw change in Unreal units (65536 per turn). The squared response keeps small
+// deflections precise. Input pumps can pass zero or negative deltas: ignore them.
+inline int smoothTurn(float axis,float delta,float degreesPerSecond,float deadzone=.25f){
+    if(!std::isfinite(axis)||!std::isfinite(delta)||delta<=0||delta>.25f||std::abs(axis)<deadzone)return 0;
+    axis=std::max(-1.f,std::min(1.f,axis));
+    return static_cast<int>(std::lround(axis*std::abs(axis)*std::min(delta,.05f)*degreesPerSecond*65536.f/360.f));
+}
 inline ReticleProjection projectTarget(const Camera& eye,Vec3 target,const float tangents[4]){
     const auto p=eye.viewPoint(target);
     if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)||p.z<=0.5f)return {};
@@ -96,5 +156,18 @@ inline ReticleProjection projectTarget(const Camera& eye,Vec3 target,const float
     const float x=c.x/c.w,y=c.y/c.w;
     if(!std::isfinite(x)||!std::isfinite(y))return {};
     return {std::abs(x)<=1.f&&std::abs(y)<=1.f,x,y,p.z};
+}
+// The game's accuracy brackets are short, thin boxes at most 80 HUD units from
+// the middle. Zoom-window borders in the same drawing are longer or further out.
+inline bool accuracyBracket(float x,float y,float w,float h,float centreX,float centreY,float unit,float corner){
+    const float reach=(82.f+corner)*unit,longest=(corner+.5f)*unit;
+    return unit>0&&w<=longest&&h<=longest&&std::min(w,h)<=1.5f*unit&&
+        x>=centreX-reach&&x+w<=centreX+reach&&y>=centreY-reach&&y+h<=centreY+reach;
+}
+// Offsets are tangents of the visual angle: right and down from the target.
+inline ReticleProjection besideTarget(ReticleProjection target,float right,float down,const float tangents[4]){
+    target.x+=right*2.f/std::abs(tangents[1]-tangents[0]);
+    target.y-=down*2.f/std::abs(tangents[3]-tangents[2]);
+    return target;
 }
 }

@@ -75,12 +75,46 @@
       "name": "/actions/gameplay/in/menu_select",
       "type": "vector2",
       "requirement": "suggested"
+    },
+    {
+      "name": "/actions/gameplay/in/scope_tap",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/gameplay/in/walk_tap",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/gameplay/in/menu_grip",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/gameplay/in/goals",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/gameplay/in/ammo_laser",
+      "type": "boolean",
+      "requirement": "suggested"
+    },
+    {
+      "name": "/actions/gameplay/in/augmentation",
+      "type": "boolean",
+      "requirement": "suggested"
     }
   ],
   "default_bindings": [
     {
       "controller_type": "playstation_vr2_sense",
       "binding_url": "DeusExVR-bindings-psvr2.json"
+    },
+    {
+      "controller_type": "oculus_touch",
+      "binding_url": "DeusExVR-bindings-touch.json"
     }
   ],
   "localization": [
@@ -100,7 +134,13 @@
       "/actions/gameplay/in/pointer_right": "Pointer Right",
       "/actions/gameplay/in/toggle_crouch": "Toggle crouch",
       "/actions/gameplay/in/action_menu": "Control selector",
-      "/actions/gameplay/in/menu_select": "Browse control selector"
+      "/actions/gameplay/in/menu_select": "Browse control selector",
+      "/actions/gameplay/in/scope_tap": "Toggle scope (double tap)",
+      "/actions/gameplay/in/walk_tap": "Toggle walk/run (double tap)",
+      "/actions/gameplay/in/menu_grip": "Inventory (hold)",
+      "/actions/gameplay/in/goals": "Goals and notes",
+      "/actions/gameplay/in/ammo_laser": "Switch ammo (hold: laser sight)",
+      "/actions/gameplay/in/augmentation": "Use augmentation (hold: choose with right stick)"
     }
   ]
 }

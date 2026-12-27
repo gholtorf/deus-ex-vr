@@ -27,6 +27,16 @@ int main(){
     auto neutral=composeEye(body,identity,{},identity,{},48);
     auto rightLook=composeEye(body,headOrientation(30,0,0),{},identity,{},48);
     auto leftLook=composeEye(body,headOrientation(-30,0,0),{},identity,{},48);
+    {
+        // 960 pixels showing 640 units: arms at the widest spread, a zoom border, and a far tick.
+        require(accuracyBracket(478.5f,346.5f,1.5f,13.5f,479.25f,479.25f,1.5f,9.f),"Accuracy arm must be recognised");
+        require(accuracyBracket(586.5f,472.5f,1.5f,13.5f,479.25f,479.25f,1.5f,9.f),"Accuracy tick must be recognised");
+        require(!accuracyBracket(400.f,479.f,160.f,1.5f,479.25f,479.25f,1.5f,9.f),"Long borders must stay on the HUD");
+        require(!accuracyBracket(120.f,479.f,1.5f,13.5f,479.25f,479.25f,1.5f,9.f),"Distant ticks must stay on the HUD");
+        const float uneven[]={-1.5f,.5f,-1.f,1.f};
+        const auto moved=besideTarget({true,.2f,.1f,5.f},.1f,.1f,uneven);
+        require(std::abs(moved.x-.3f)<.0001f&&std::abs(moved.y)<.0001f,"Brackets must keep their angular offset from the target");
+    }
     auto centre=projectTarget(neutral,aim,symmetric);
     auto leftReticle=projectTarget(rightLook,aim,symmetric);
     auto rightReticle=projectTarget(leftLook,aim,symmetric);
@@ -34,6 +44,11 @@ int main(){
     require(leftReticle.visible&&leftReticle.x< -0.5f,"Looking right must move fixed aim left");
     require(rightReticle.visible&&rightReticle.x>0.5f,"Looking left must move fixed aim right");
     auto upward=composeEye(body,headOrientation(0,25,0),{},identity,{},48);
+    near(scopeZoom(75.f),1.f,"Normal view must not magnify");near(scopeZoom(0.f),1.f,"Invalid zoom must not magnify");
+    require(scopeZoom(15.f)>5.8f&&scopeZoom(15.f)<5.9f,"Narrow scope view must magnify");
+    require(steadyAim(100,100,.01f)==0&&steadyAim(65500,100,.05f)>0&&steadyAim(100,65500,.05f)<0,"Steady aim must take the short way round");
+    require(std::abs(steadyAim(0,50,.011f))<10&&steadyAim(0,1820,.011f)>1000,"Steady aim must damp tremor but follow real movement");
+    {int aim=0;for(int i=0;i<90;++i)aim+=steadyAim(aim,3000,.011f);require(std::abs(aim-3000)<=10,"Steady aim must settle on the hand direction");}
     require(projectTarget(upward,aim,symmetric).y<0,"Looking up must move fixed aim down");
     auto lean=composeEye(body,identity,{0.15f,0,0},identity,{},48);
     require(projectTarget(lean,aim,symmetric).x<0,"Leaning right must move fixed aim left");
@@ -41,6 +56,15 @@ int main(){
     auto rightEye=composeEye(body,identity,{},identity,rightOffset,48);
     const auto close=body.origin+body.forward*100;
     require(projectTarget(leftEye,close,symmetric).x>0&&projectTarget(rightEye,close,symmetric).x<0,"Eyes must converge on a common close target");
+    {
+        bool armed=false;
+        require(stickStep(armed,0,1)==0,"A stick already pushed must not step");
+        require(stickStep(armed,0,0)==0&&stickStep(armed,0,.5f)==0&&stickStep(armed,0,1)==1,"Up must step once past the threshold");
+        require(stickStep(armed,0,1)==0&&stickStep(armed,0,.5f)==0&&stickStep(armed,0,1)==0,"A held stick must step once");
+        require(stickStep(armed,0,0)==0&&stickStep(armed,.1f,-.9f)==-1,"Down must step after returning to the middle");
+        stickStep(armed,0,0);
+        require(stickStep(armed,1,.3f)==0&&stickStep(armed,.7f,.7f)==0,"Sideways pushes must not step");
+    }
     const float closeDisparity=projectTarget(leftEye,close,symmetric).x-projectTarget(rightEye,close,symmetric).x;
     const float farDisparity=projectTarget(leftEye,aim,symmetric).x-projectTarget(rightEye,aim,symmetric).x;
     require(closeDisparity>farDisparity*9,"Stereo convergence must depend on target depth");
@@ -103,6 +127,11 @@ int main(){
     const auto panelLeft=projectTarget(leftEye,panelCentre,symmetric),panelRight=projectTarget(rightEye,panelCentre,symmetric);
     require(panelLeft.x>0&&panelRight.x<0,"HUD eyes must converge onto the same panel point");
     near(panelLeft.y,panelRight.y,"Level HUD must not introduce vertical eye disparity");
+    for(float yaw:{-120.f,0.f,70.f})for(float pitch:{-20.f,0.f,39.4f,60.f}){
+        const auto h=headOrientation(yaw,pitch,0),lowered=headOrientation(yaw,pitch-39.4f,0);
+        require(length(pointerBack(h.up,h.back,39.4f)-lowered.back)<.0001f,"Pointer pitch must lower the ray without changing heading");
+        require(length(pointerBack(h.up,h.back,0)-h.back)<.0001f,"Zero pointer pitch must keep the raw controller ray");
+    }
     const bool noGrip[]={false,false},rightGrip[]={false,true},leftGrip[]={true,false};
     int pointer=selectedPointer(-1,rightGrip,noGrip);require(pointer==1,"Right grip press must select right controller");
     pointer=selectedPointer(pointer,noGrip,rightGrip);require(pointer==1,"Releasing grip must keep the selected controller");
@@ -113,5 +142,30 @@ int main(){
     movement=headRelativeMove(1,0,{0,0,1});near(movement.forward,1,"Vertical gaze needs a stable movement fallback");
     auto stick=stickAxes(.1f,.1f);near(stick.forward,0,"Stick deadzone must prevent creep");
     stick=stickAxes(1,1);near(std::sqrt(stick.forward*stick.forward+stick.right*stick.right),1,"Diagonal stick must not exceed full scale");
-    std::cout<<"Passed: 135 head poses, fixed body aim, reticle response, depth convergence, behind-head rejection, body turns, recenter, asymmetric projection, camera effects, shared HUD plane, head-relative movement and stick deadzone.\n";
+    require(smoothTurn(.2f,.01f,180.f)==0&&smoothTurn(1.f,.01f,0.f)==0,"Turn deadzone and zero speed must not turn");
+    for(float delta:{0.f,-1.f,-.011f,2.f})require(smoothTurn(1.f,delta,180.f)==0,"Invalid frame times must not turn");
+    require(smoothTurn(.5f,.01f,180.f)==82&&smoothTurn(-.5f,.01f,180.f)==-82,"Half deflection must turn at quarter speed in both directions");
+    for(int hz:{72,90,120}){int total=0;for(int i=0;i<hz;++i)total+=smoothTurn(1.f,1.f/hz,180.f);
+        require(std::abs(total-32768)<=hz,"Turn speed must not depend on frame rate");}
+    {
+        TapHold press;
+        require(tapHold(press,true,true,1000)==0&&tapHold(press,true,true,1300)==0&&tapHold(press,false,true,1320)==1&&tapHold(press,false,true,1340)==0,"A quick press must tap once on release");
+        require(tapHold(press,true,true,2000)==0&&tapHold(press,true,true,2350)==2&&tapHold(press,true,true,9000)==0&&tapHold(press,false,true,9010)==0,"A hold must act once and not tap on release");
+        require(tapHold(press,true,true,10000)==0&&(press.held=true)&&tapHold(press,true,true,10350)==0&&tapHold(press,false,true,10400)==0,"A press used for something else must not tap or hold");
+        require(tapHold(press,true,true,20000)==0&&tapHold(press,true,false,20100)==0&&tapHold(press,true,true,20500)==0&&tapHold(press,false,true,20600)==0,"An interrupted press must do nothing");
+        bool armed=false;stickStep(armed,0,0,.85f,.35f);
+        require(stickStep(armed,.2f,.8f,.85f,.35f)==0&&stickStep(armed,.2f,.9f,.85f,.35f)==1,"The push setting must decide how far is enough");
+        stickStep(armed,0,0,.85f,.35f);
+        require(stickStep(armed,.9f,.1f,.85f,.35f)==0&&stickStep(armed,.6f,.8f,.85f,.35f)==0&&stickStep(armed,.1f,.95f,.85f,.35f)==0&&stickStep(armed,.3f,.1f,.85f,.35f)==0&&stickStep(armed,0,1,.85f,.35f)==0,"A push that began as a turn must not step");
+        stickStep(armed,.1f,.1f,.85f,.35f);require(stickStep(armed,0,-1,.85f,.35f)==-1,"Recentering must allow the next step");
+        require(questControls(-1,"oculus_touch"),"Quest Touch must get the Quest behavior");
+        require(!questControls(-1,"playstation_vr2_sense")&&!questControls(-1,"knuckles")&&!questControls(-1,"")&&!questControls(-1,nullptr),"Other controllers must keep the standard behavior");
+        require(!questControls(0,"oculus_touch")&&questControls(1,"playstation_vr2_sense"),"The setting must override the controller type");
+        unsigned tap=0;
+        require(!doubleTap(tap,5000)&&doubleTap(tap,5200),"Two quick touches must be a double tap");
+        require(!doubleTap(tap,5300)&&!doubleTap(tap,5900),"Third and slow touches must not be a double tap");
+        require(doubleTap(tap,6300)&&!doubleTap(tap,9000),"Double tap must reset after it fires");
+        tap=0xFFFFFFF0u;require(doubleTap(tap,100),"Double tap must survive clock wraparound");
+    }
+    std::cout<<"Passed: 135 head poses, fixed body aim, reticle response, depth convergence, behind-head rejection, body turns, recenter, asymmetric projection, camera effects, shared HUD plane, head-relative movement, stick deadzone and smooth turning.\n";
 }

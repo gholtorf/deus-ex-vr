@@ -27,8 +27,11 @@ int main() {
     const float t[]={-1.2f,0.8f,-0.9f,1.1f};
     auto clip=projectUnrealView({t[0]*10,0,10},t);near(clip.x/clip.w,-1);
     clip=projectUnrealView({t[1]*10,0,10},t);near(clip.x/clip.w,1);
-    clip=projectUnrealView({0,t[2]*10,10},t);near(clip.y/clip.w,1);
-    clip=projectUnrealView({0,t[3]*10,10},t);near(clip.y/clip.w,-1);
-    clip=projectUnrealView({(t[0]+t[1])*5,(t[2]+t[3])*5,10},t);near(clip.x,0);near(clip.y,0);
+    clip=projectUnrealView({0,-t[3]*10,10},t);near(clip.y/clip.w,1);
+    clip=projectUnrealView({0,-t[2]*10,10},t);near(clip.y/clip.w,-1);
+    clip=projectUnrealView({(t[0]+t[1])*5,-(t[2]+t[3])*5,10},t);near(clip.x,0);near(clip.y,0);
+    // Quest 3 left eye: GetProjectionMatrix has m[0][2]=-0.242513 and m[1][2]=-0.193187.
+    const float quest[]={-1.376382f,0.839100f,-1.428148f,0.965689f};
+    clip=projectUnrealView({0,0,10},quest);near(clip.x/clip.w,0.242513f);near(clip.y/clip.w,0.193187f);
     std::cout<<"Passed: seated origin, translation, yaw, pitch preservation, eye separation, vertical gaze, Unreal axes, asymmetric projection.\n";
 }

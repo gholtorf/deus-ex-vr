@@ -20,9 +20,10 @@ struct GameGPU {
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<IDXGISwapChain> swap;
     ComPtr<ID3D11Texture2D> eyes[2];
-    ComPtr<ID3D11RenderTargetView> targets[2],preview;
+    ComPtr<ID3D11RenderTargetView> targets[3],preview;
     ComPtr<ID3D11ShaderResourceView> eyeViews[2];
-    ComPtr<ID3D11DepthStencilView> depths[2];
+    ComPtr<ID3D11DepthStencilView> depths[3];
+    static constexpr int scopeSize=1024;
     ComPtr<ID3D11VertexShader> vs,mirrorVS;
     ComPtr<ID3D11PixelShader> ps,mirrorPS;
     ComPtr<ID3D11InputLayout> layout;
@@ -31,7 +32,7 @@ struct GameGPU {
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11DepthStencilState> depth[3];
     ComPtr<ID3D11BlendState> blend[4];
-    GameTexture* white=nullptr;
+    GameTexture *white=nullptr,*scope=nullptr;
     int width=0,height=0,previewWidth=0,previewHeight=0;
     bool uiPoint=true;
     float uiBrightness=1.f;
@@ -44,7 +45,7 @@ struct GameGPU {
     int pendingEye=-1;
     unsigned pendingFlags=0;
     bool pendingUI=false,pendingHasLight=false;
-    ~GameGPU(){gameGPUFreeTexture(white);}
+    ~GameGPU(){gameGPUFreeTexture(white);gameGPUFreeTexture(scope);}
 };
 static void flushBatch(GameGPU*);
 static const char* code=R"(
@@ -97,6 +98,11 @@ GameGPU* gameGPUCreate(void* window,int adapterIndex,int width,int height) {
             ComPtr<ID3D11Texture2D> depth;hr(g->device->CreateTexture2D(&dd,nullptr,&depth),"Depth texture");
             hr(g->device->CreateDepthStencilView(depth.Get(),nullptr,&g->depths[e]),"Depth target");
         }
+        {td.Width=td.Height=GameGPU::scopeSize;ComPtr<ID3D11Texture2D> color,depth;g->scope=new GameTexture;
+            hr(g->device->CreateTexture2D(&td,nullptr,&color),"Scope texture");hr(g->device->CreateRenderTargetView(color.Get(),nullptr,&g->targets[2]),"Scope target");
+            hr(g->device->CreateShaderResourceView(color.Get(),nullptr,&g->scope->view),"Scope view");
+            td.Format=DXGI_FORMAT_D32_FLOAT;td.BindFlags=D3D11_BIND_DEPTH_STENCIL;hr(g->device->CreateTexture2D(&td,nullptr,&depth),"Scope depth");
+            hr(g->device->CreateDepthStencilView(depth.Get(),nullptr,&g->depths[2]),"Scope depth target");}
         auto compile=[&](const char* name,const char* profile){ComPtr<ID3DBlob>b,errors;auto result=D3DCompile(code,strlen(code),"game",nullptr,nullptr,name,profile,D3DCOMPILE_ENABLE_STRICTNESS,0,&b,&errors);if(FAILED(result))throw std::runtime_error(errors?(const char*)errors->GetBufferPointer():"Shader compilation");return b;};
         auto v=compile("vs","vs_5_0"),p=compile("ps","ps_5_0"),mv=compile("mirrorVS","vs_5_0"),mp=compile("mirrorPS","ps_5_0");
         hr(g->device->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),nullptr,&g->vs),"Game vertex shader");
@@ -167,7 +173,7 @@ void gameGPUBegin(GameGPU* g,const float clear[4]){
         if(!g->timing[slot].pending){auto& s=g->timing[slot];s.id=g->timingCounter;g->ctx->Begin(s.disjoint.Get());g->ctx->End(s.start.Get());g->activeTiming=slot;}}
     g->vertexOffset=0;
     ID3D11ShaderResourceView* none[2]={};g->ctx->PSSetShaderResources(0,2,none);
-    for(int e=0;e<2;++e){g->ctx->ClearRenderTargetView(g->targets[e].Get(),clear);g->ctx->ClearDepthStencilView(g->depths[e].Get(),D3D11_CLEAR_DEPTH,1,0);}
+    for(int e=0;e<3;++e){g->ctx->ClearRenderTargetView(g->targets[e].Get(),clear);g->ctx->ClearDepthStencilView(g->depths[e].Get(),D3D11_CLEAR_DEPTH,1,0);}
 }
 void gameGPUClearDepth(GameGPU* g,int eye){flushBatch(g);for(int e=eye<0?0:eye;e<(eye<0?2:eye+1);++e)g->ctx->ClearDepthStencilView(g->depths[e].Get(),D3D11_CLEAR_DEPTH,1,0);}
 GameTexture* gameGPUTexture(GameGPU* g,int width,int height,const unsigned char* rgba){
@@ -178,6 +184,10 @@ GameTexture* gameGPUTexture(GameGPU* g,int width,int height,const unsigned char*
     }catch(...){delete t;throw;}
 }
 void gameGPUFreeTexture(GameTexture* t){delete t;}
+GameTexture* gameGPUScope(GameGPU* g){
+    // It cannot be sampled while still bound as the render target.
+    flushBatch(g);g->ctx->OMSetRenderTargets(0,nullptr,nullptr);return g->scope;
+}
 void gameGPUDraw(GameGPU* g,int eye,const GameVertex* verts,int count,GameTexture* texture,GameTexture* lightmap,unsigned flags,bool ui){
     if(count<=0||count>65536||(flags&1))return;
     flags&=(2|4|0x40|0x800|0x40000000);
@@ -196,12 +206,13 @@ static void flushBatch(GameGPU* g){
     memcpy(static_cast<GameVertex*>(mapped.pData)+first,verts,count*sizeof(GameVertex));g->ctx->Unmap(g->vertices.Get(),0);g->vertexOffset+=count;
     UINT stride=sizeof(GameVertex),offset=0;ID3D11Buffer* vb=g->vertices.Get();g->ctx->IASetVertexBuffers(0,1,&vb,&stride,&offset);g->ctx->IASetInputLayout(g->layout.Get());g->ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     g->ctx->VSSetShader(g->vs.Get(),nullptr,0);g->ctx->PSSetShader(g->ps.Get(),nullptr,0);g->ctx->RSSetState(g->raster.Get());
-    float options[]={flags&2?1.f:0.f,g->pendingHasLight?1.f:0.f,flags&0x40000000?1.f:0.f,ui?g->uiBrightness:1.f};g->ctx->UpdateSubresource(g->constants.Get(),0,nullptr,options,0,0);ID3D11Buffer* cb=g->constants.Get();g->ctx->PSSetConstantBuffers(0,1,&cb);
+    float options[]={flags&2?1.f:0.f,g->pendingHasLight?1.f:0.f,flags&0x40000000?1.f:0.f,ui&&!(flags&0x40)&&g->pendingTexture.Get()!=g->scope->view.Get()?g->uiBrightness:1.f};g->ctx->UpdateSubresource(g->constants.Get(),0,nullptr,options,0,0);ID3D11Buffer* cb=g->constants.Get();g->ctx->PSSetConstantBuffers(0,1,&cb);
     ID3D11ShaderResourceView* views[]={g->pendingTexture.Get(),g->pendingLight.Get()};g->ctx->PSSetShaderResources(0,2,views);
-    ID3D11SamplerState* sampler=(ui?g->uiPoint:(flags&0x800)!=0)?g->pointSampler.Get():g->sampler.Get();g->ctx->PSSetSamplers(0,1,&sampler);
+    const bool scope=g->pendingTexture.Get()==g->scope->view.Get();
+    ID3D11SamplerState* sampler=(scope?false:ui?g->uiPoint:(flags&0x800)!=0)?g->pointSampler.Get():g->sampler.Get();g->ctx->PSSetSamplers(0,1,&sampler);
     const bool translucent=(flags&(4|0x40))!=0;int blend=(flags&4)?1:(flags&0x40)?2:0;
     g->ctx->OMSetBlendState(g->blend[blend].Get(),nullptr,0xffffffff);g->ctx->OMSetDepthStencilState(g->depth[ui?2:translucent?1:0].Get(),0);
-    D3D11_VIEWPORT vp{0,0,static_cast<float>(g->width),static_cast<float>(g->height),0,1};g->ctx->RSSetViewports(1,&vp);
+    D3D11_VIEWPORT vp{0,0,static_cast<float>(eye==2?GameGPU::scopeSize:g->width),static_cast<float>(eye==2?GameGPU::scopeSize:g->height),0,1};g->ctx->RSSetViewports(1,&vp);
     for(int e=eye<0?0:eye;e<(eye<0?2:eye+1);++e){ID3D11RenderTargetView* target=g->targets[e].Get();g->ctx->OMSetRenderTargets(1,&target,g->depths[e].Get());g->ctx->Draw(count,first);}
     g->pending.clear();
 }
